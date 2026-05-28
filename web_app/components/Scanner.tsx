@@ -2,7 +2,7 @@
 
 import {
   AlertCircle, Check, ChevronLeft, Copy, ImagePlus,
-  Loader2, Share2, ScanLine, UploadCloud, Volume2, VolumeX,
+  Loader2, Share2, ScanLine, UploadCloud, Volume2, VolumeX, ZoomIn,
 } from 'lucide-react';
 import React, {
   useCallback, useEffect, useRef, useState,
@@ -211,10 +211,16 @@ export default function Scanner() {
   const [speaking,  setSpeaking]  = useState(false);
   const [copied,    setCopied]    = useState(false);
 
+  // Zoom / pan state
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [panX,      setPanX]      = useState(0.5);
+  const [panY,      setPanY]      = useState(0.5);
+
   // Refs
   const imgContainerRef = useRef<HTMLDivElement>(null);
   const imgRef          = useRef<HTMLImageElement>(null);
   const imgFileRef      = useRef<File | null>(null);
+  const prevZoomRef     = useRef(1);
 
   // Sync local conf with global pref
   useEffect(() => { setLocalConf(confidenceLevel); }, [confidenceLevel]);
@@ -254,6 +260,34 @@ export default function Scanner() {
   const avgConf   = charCount > 0
     ? Math.round(filteredDets.filter(d => d.char !== ' ').reduce((s, d) => s + d.score, 0) / charCount * 100)
     : 0;
+
+  // Crop rectangle in original image pixels when zoom > 1
+  const cropRect = React.useMemo(() => {
+    if (!origSize.w || !origSize.h || zoomLevel <= 1) return null;
+    const cropW = origSize.w / zoomLevel;
+    const cropH = origSize.h / zoomLevel;
+    const cx    = panX * origSize.w;
+    const cy    = panY * origSize.h;
+    return {
+      x: Math.max(0, Math.min(origSize.w - cropW, cx - cropW / 2)),
+      y: Math.max(0, Math.min(origSize.h - cropH, cy - cropH / 2)),
+      w: cropW,
+      h: cropH,
+    };
+  }, [zoomLevel, panX, panY, origSize]);
+
+  // Same rect mapped to display coordinates (inside the image container div)
+  const cropDisplayRect = React.useMemo(() => {
+    if (!cropRect || !imgRect.w) return null;
+    const sx = imgRect.w / origSize.w;
+    const sy = imgRect.h / origSize.h;
+    return {
+      left:   imgRect.x + cropRect.x * sx,
+      top:    imgRect.y + cropRect.y * sy,
+      width:  cropRect.w * sx,
+      height: cropRect.h * sy,
+    };
+  }, [cropRect, imgRect, origSize]);
 
   // ── Run inference on the current image ────────────────────────────────
   const runInference = useCallback(async (img: HTMLImageElement) => {
@@ -305,6 +339,47 @@ export default function Scanner() {
     }
   }, [localConf, nmsLevel, ttsEnabled]);
 
+  // ── Run inference on the zoomed crop region ───────────────────────────
+  const runCropInference = useCallback(async () => {
+    const img = imgRef.current;
+    if (!img || !cropRect) return;
+    setScanning(true);
+    setInferError('');
+    try {
+      const { runInferenceOnCrop, detectionsToLines: toLines } = await import('@/lib/model');
+      const { historyAdd } = await import('@/lib/history');
+      const confT = CONF_THRESH[localConf];
+      const iouT  = NMS_VALUES[nmsLevel];
+      const { detections: dets, processingMs: ms } = await runInferenceOnCrop(img, cropRect, confT, iouT);
+      setDetections(dets);
+      setProcessingMs(ms);
+      if (ttsEnabled) {
+        const text = toLines(dets).join('\n');
+        if (text.trim()) { setSpeaking(true); speak(text, () => setSpeaking(false)); }
+      }
+      if (imgFileRef.current) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const dataUrl = e.target?.result as string;
+          historyAdd({
+            text: toLines(dets).join('\n'),
+            detections: dets.map(d => ({ x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, score: d.score, class_name: d.className, char: d.char })),
+            imageDataUrl: dataUrl,
+            timestamp:    Date.now(),
+            processingMs: ms,
+            origW: img.naturalWidth,
+            origH: img.naturalHeight,
+          });
+        };
+        reader.readAsDataURL(imgFileRef.current);
+      }
+    } catch (err) {
+      setInferError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  }, [cropRect, localConf, nmsLevel, ttsEnabled]);
+
   // ── File selected ─────────────────────────────────────────────────────
   const loadFile = useCallback(async (file: File) => {
     stopSpeak(); setSpeaking(false);
@@ -314,6 +389,7 @@ export default function Scanner() {
     setInferError('');
     setImgRect({ x: 0, y: 0, w: 0, h: 0 });
     setProcessingMs(0);
+    setZoomLevel(1); setPanX(0.5); setPanY(0.5);
   }, []);
 
   // ── Image element loaded → measure → run inference ────────────────────
@@ -356,10 +432,25 @@ export default function Scanner() {
     if ((prevConf.current !== localConf || prevNms.current !== nmsLevel) && imageUrl && imgRef.current) {
       prevConf.current = localConf;
       prevNms.current  = nmsLevel;
-      // Re-run with new threshold (doesn't need a new file load)
       runInference(imgRef.current);
     }
   }, [localConf, nmsLevel, imageUrl, runInference]);
+
+  // ── Re-run full inference when zoom resets to 1 ────────────────────────
+  useEffect(() => {
+    if (prevZoomRef.current > 1 && zoomLevel === 1 && imageUrl && imgRef.current) {
+      runInference(imgRef.current);
+    }
+    prevZoomRef.current = zoomLevel;
+  }, [zoomLevel, imageUrl, runInference]);
+
+  // ── Click inside image container to re-center the crop ────────────────
+  const handleContainerClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (zoomLevel <= 1 || !imgRect.w) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setPanX(Math.max(0, Math.min(1, (e.clientX - rect.left - imgRect.x) / imgRect.w)));
+    setPanY(Math.max(0, Math.min(1, (e.clientY - rect.top  - imgRect.y) / imgRect.h)));
+  }, [zoomLevel, imgRect]);
 
   // ── Actions ───────────────────────────────────────────────────────────
   function toggleSpeak() {
@@ -388,6 +479,7 @@ export default function Scanner() {
     setImageUrl(''); setDetections([]);
     setInferError(''); setProcessingMs(0);
     imgFileRef.current = null;
+    setZoomLevel(1); setPanX(0.5); setPanY(0.5);
   }
 
   // ── Upload state ──────────────────────────────────────────────────────
@@ -478,10 +570,38 @@ export default function Scanner() {
           </div>
         </div>
 
+        {/* Zoom controls */}
+        <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-surface-elevated shrink-0">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-txt-muted w-10 shrink-0">Zoom</span>
+          <button
+            onClick={() => { const v = Math.max(1, zoomLevel - 0.5); setZoomLevel(v); if (v === 1) { setPanX(0.5); setPanY(0.5); } }}
+            disabled={zoomLevel <= 1}
+            className="w-6 h-6 rounded flex items-center justify-center border border-border bg-surface text-txt-muted hover:text-txt transition-colors font-bold disabled:opacity-40 shrink-0 text-base leading-none">−</button>
+          <input
+            type="range" min={1} max={4} step={0.5} value={zoomLevel}
+            onChange={e => { const v = Number(e.target.value); setZoomLevel(v); if (v === 1) { setPanX(0.5); setPanY(0.5); } }}
+            className="flex-1 h-1 cursor-pointer accent-accent"
+          />
+          <button
+            onClick={() => setZoomLevel(z => Math.min(4, z + 0.5))}
+            disabled={zoomLevel >= 4}
+            className="w-6 h-6 rounded flex items-center justify-center border border-border bg-surface text-txt-muted hover:text-txt transition-colors font-bold disabled:opacity-40 shrink-0 text-base leading-none">+</button>
+          <span className="text-xs font-bold text-txt tabular-nums w-7 text-right shrink-0">{zoomLevel}×</span>
+          {zoomLevel > 1 && (
+            <button onClick={runCropInference} disabled={scanning}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-accent text-accent-fg
+                         text-xs font-bold shrink-0 hover:bg-accent-hover disabled:opacity-50 transition-colors ml-1">
+              <ZoomIn size={11} />
+              Scan
+            </button>
+          )}
+        </div>
+
         {/* Image container */}
         <div ref={imgContainerRef}
           className="relative flex-1 bg-[#0a0a0a] overflow-hidden"
-          style={{ minHeight: '280px', maxHeight: '520px' }}>
+          style={{ minHeight: '280px', maxHeight: '520px', cursor: zoomLevel > 1 ? 'crosshair' : 'default' }}
+          onClick={handleContainerClick}>
 
           <img ref={imgRef} src={imageUrl} alt="Braille scan" onLoad={handleImgLoad}
             style={{
@@ -500,6 +620,31 @@ export default function Scanner() {
                   <DetBox key={i} det={det} rect={imgRect} origW={origSize.w} origH={origSize.h} />
                 ))}
             </div>
+          )}
+
+          {/* Zoom crop overlay — dims everything outside the crop window */}
+          {zoomLevel > 1 && cropDisplayRect && !scanning && (
+            <>
+              <div
+                className="absolute pointer-events-none"
+                style={{
+                  left:      cropDisplayRect.left,
+                  top:       cropDisplayRect.top,
+                  width:     cropDisplayRect.width,
+                  height:    cropDisplayRect.height,
+                  boxShadow: '0 0 0 9999px rgba(0,0,0,0.52)',
+                  border:    '2px solid var(--accent)',
+                  borderRadius: 4,
+                  zIndex: 10,
+                }}
+              />
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5
+                              px-3 py-1.5 rounded-full bg-black/70 text-white/80 text-xs font-medium
+                              pointer-events-none select-none" style={{ zIndex: 11 }}>
+                <ZoomIn size={11} />
+                Click to move crop · {zoomLevel}× zoom · {Math.round(100 / zoomLevel)}% of image
+              </div>
+            </>
           )}
 
           {/* Scanning overlay */}

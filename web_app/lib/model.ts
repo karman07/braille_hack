@@ -252,6 +252,89 @@ export function parseYoloOutput(
   return inferSpaces(sorted);
 }
 
+// ── Crop-based preprocessing (for zoom / region inference) ───────────────
+export interface CropRect {
+  x: number; // top-left x in original image pixels
+  y: number; // top-left y in original image pixels
+  w: number; // width  in original image pixels
+  h: number; // height in original image pixels
+}
+
+export function preprocessCrop(
+  img: HTMLImageElement,
+  crop: CropRect,
+  enhanceContrast = false,
+): PreprocessResult {
+  const scale = Math.min(MODEL_SIZE / crop.w, MODEL_SIZE / crop.h);
+  const newW  = Math.round(crop.w * scale);
+  const newH  = Math.round(crop.h * scale);
+  const offX  = Math.floor((MODEL_SIZE - newW) / 2);
+  const offY  = Math.floor((MODEL_SIZE - newH) / 2);
+
+  const canvas = document.createElement('canvas');
+  canvas.width  = MODEL_SIZE;
+  canvas.height = MODEL_SIZE;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+
+  ctx.fillStyle = `rgb(${PAD_VALUE},${PAD_VALUE},${PAD_VALUE})`;
+  ctx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+
+  // Boost contrast/brightness on zoomed crops to compensate for magnification blur
+  if (enhanceContrast) ctx.filter = 'contrast(1.12) brightness(1.06)';
+  ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, offX, offY, newW, newH);
+  if (enhanceContrast) ctx.filter = 'none';
+
+  const { data: px } = ctx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE);
+  const hw     = MODEL_SIZE * MODEL_SIZE;
+  const tensor = new Float32Array(3 * hw);
+  const padF   = PAD_VALUE / 255;
+  tensor.fill(padF);
+  for (let y = 0; y < newH; y++) {
+    for (let x = 0; x < newW; x++) {
+      const srcI = ((y + offY) * MODEL_SIZE + (x + offX)) * 4;
+      const dstI  = (y + offY) * MODEL_SIZE + (x + offX);
+      tensor[0 * hw + dstI] = px[srcI    ] / 255;
+      tensor[1 * hw + dstI] = px[srcI + 1] / 255;
+      tensor[2 * hw + dstI] = px[srcI + 2] / 255;
+    }
+  }
+  return { tensor, letterbox: { scale, offX, offY }, origW: crop.w, origH: crop.h };
+}
+
+// Run inference on a sub-region; detections are returned in full-image coordinates
+export async function runInferenceOnCrop(
+  img: HTMLImageElement,
+  crop: CropRect,
+  confThreshold = 0.3,
+  iouThreshold  = 0.45,
+): Promise<{ detections: Detection[]; processingMs: number }> {
+  const ort     = await import('onnxruntime-web/wasm');
+  const session = await getSession();
+
+  const t0 = performance.now();
+
+  // Apply contrast boost when the crop is less than 2/3 of the image width (zoom > 1.5×)
+  const enhance = img.naturalWidth / crop.w > 1.5;
+  const { tensor, letterbox, origW, origH } = preprocessCrop(img, crop, enhance);
+
+  const inputName   = session.inputNames[0];
+  const inputTensor = new ort.Tensor('float32', tensor, [1, 3, MODEL_SIZE, MODEL_SIZE]);
+  const results     = await session.run({ [inputName]: inputTensor });
+  const outputName  = session.outputNames[0];
+  const outputData  = results[outputName].data as Float32Array;
+
+  // Parse in crop-local coords then shift to full-image coords
+  const local = parseYoloOutput(outputData, origW, origH, confThreshold, iouThreshold, letterbox);
+  const detections = local.map(d => ({
+    ...d,
+    x1: crop.x + d.x1, y1: crop.y + d.y1,
+    x2: crop.x + d.x2, y2: crop.y + d.y2,
+    cx: crop.x + d.cx, cy: crop.y + d.cy,
+  }));
+
+  return { detections, processingMs: Math.round(performance.now() - t0) };
+}
+
 // ── Main inference entry point ────────────────────────────────────────────
 export async function runInference(
   img: HTMLImageElement,

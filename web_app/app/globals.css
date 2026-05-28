@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+/* ── Class-based dark mode for Tailwind v4 ───────────────────────────────── */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ── Base theme tokens (Ocean Blue Light — default) ──────────────────────── */
+:root {
+  --bg:               #F9FAFB;
+  --surface:          #FFFFFF;
+  --surface-elevated: #FFFFFF;
+  --border:           #E5E7EB;
+  --border-strong:    #D1D5DB;
+  --text:             #111827;
+  --text-secondary:   #4B5563;
+  --text-muted:       #9CA3AF;
+  --accent:           #2563EB;
+  --accent-hover:     #1D4ED8;
+  --accent-light:     #DBEAFE;
+  --accent-fg:        #FFFFFF;
+  --success:          #10B981;
+  --error:            #EF4444;
+  --warning:          #F59E0B;
+  --overlay:          rgba(0, 0, 0, 0.45);
+}
+
+/* ── Ocean Blue Dark ─────────────────────────────────────────────────────── */
+:root.dark {
+  --bg:               #111827;
+  --surface:          #1F2937;
+  --surface-elevated: #374151;
+  --border:           #374151;
+  --border-strong:    #4B5563;
+  --text:             #F9FAFB;
+  --text-secondary:   #D1D5DB;
+  --text-muted:       #6B7280;
+  --accent:           #60A5FA;
+  --accent-hover:     #93C5FD;
+  --accent-light:     #1E3A8A;
+  --accent-fg:        #0F172A;
+  --success:          #34D399;
+  --error:            #F87171;
+  --warning:          #FCD34D;
+  --overlay:          rgba(0, 0, 0, 0.6);
+}
+
+/* ── Midnight (Indigo) Light ─────────────────────────────────────────────── */
+:root.theme-midnight {
+  --accent:           #4F46E5;
+  --accent-hover:     #3730A3;
+  --accent-light:     #EDE9FE;
+  --accent-fg:        #FFFFFF;
+}
+
+/* ── Midnight Dark ───────────────────────────────────────────────────────── */
+:root.dark.theme-midnight {
+  --accent:           #818CF8;
+  --accent-hover:     #A5B4FC;
+  --accent-light:     #312E81;
+  --accent-fg:        #0A0714;
+}
+
+/* ── Sky Slate Light ─────────────────────────────────────────────────────── */
+:root.theme-slate {
+  --accent:           #0EA5E9;
+  --accent-hover:     #0284C7;
+  --accent-light:     #E0F2FE;
+  --accent-fg:        #FFFFFF;
+}
+
+/* ── Sky Slate Dark ──────────────────────────────────────────────────────── */
+:root.dark.theme-slate {
+  --accent:           #38BDF8;
+  --accent-hover:     #7DD3FC;
+  --accent-light:     #0C4A6E;
+  --accent-fg:        #0C2D4A;
+}
+
+/* ── Tailwind custom theme tokens ────────────────────────────────────────── */
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-bg:               var(--bg);
+  --color-surface:          var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border:           var(--border);
+  --color-border-strong:    var(--border-strong);
+  --color-txt:              var(--text);
+  --color-txt-secondary:    var(--text-secondary);
+  --color-txt-muted:        var(--text-muted);
+  --color-accent:           var(--accent);
+  --color-accent-hover:     var(--accent-hover);
+  --color-accent-light:     var(--accent-light);
+  --color-accent-fg:        var(--accent-fg);
+  --color-success:          var(--success);
+  --color-error:            var(--error);
+  --color-warning:          var(--warning);
+}
+
+/* ── Base styles ─────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  height: 100%;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+/* ── Scrollbar ───────────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+/* ── Focus ring ──────────────────────────────────────────────────────────── */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ── Animations ──────────────────────────────────────────────────────────── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.92); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.4; }
+}
+
+@keyframes spin-slow {
+  to { transform: rotate(360deg); }
+}
+
+.animate-fade-in  { animation: fadeIn  0.25s ease both; }
+.animate-scale-in { animation: scaleIn 0.2s ease both; }
+.animate-pulse-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
+.animate-spin-slow { animation: spin-slow 1s linear infinite; }
+
+/* ── Detection box entrance ──────────────────────────────────────────────── */
+@keyframes boxPop {
+  from { opacity: 0; transform: scale(0.8); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.det-box { animation: boxPop 0.18s ease both; }
+
+/* ── Drop zone highlight ─────────────────────────────────────────────────── */
+.drop-active {
+  border-color: var(--accent) !important;
+  background: var(--accent-light) !important;
+}
